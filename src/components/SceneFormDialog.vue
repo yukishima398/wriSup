@@ -76,9 +76,10 @@ function updateStorySelectionLength() {
 // テキストエリア内の選択範囲の変化はdocumentのselectionchangeで拾う
 document.addEventListener('selectionchange', updateStorySelectionLength)
 onUnmounted(() => document.removeEventListener('selectionchange', updateStorySelectionLength))
-// 開き直したときに前回の選択文字数が残らないようにする
+// 開き直したときに前回の選択文字数や検索バーが残らないようにする
 watch(isStoryEditorOpen, () => {
   storySelectionLength.value = 0
+  isFindBarOpen.value = false
 })
 const isRubyDialogOpen = ref(false)
 // ルビを振る対象として選択された文字列(ダイアログ内では読み取り専用表示)
@@ -94,6 +95,18 @@ const replaceSearchText = ref('')
 const replaceWithText = ref('')
 // このシーンのみ書き換えるか、作品内の全シーンを書き換えるか(開くたびにデフォルト値に戻す)
 const replaceScope = ref<'scene' | 'all'>('scene')
+
+// 検索・置換バー(編集専用ページ内で本文を検索し、一致箇所を強調表示する)
+const isFindBarOpen = ref(false)
+const findQuery = ref('')
+const findReplaceText = ref('')
+// 現在の一致を決める基準位置。本文のこの文字目以降で最初の一致を「現在の一致」とする
+const findCursor = ref(0)
+// 「すべて置換」の結果表示(検索語の変更や移動で消す)
+const findMessage = ref('')
+const findInputRef = ref<HTMLInputElement | null>(null)
+// 一致箇所の強調表示レイヤー(テキストエリアの背面に重ねる)への参照
+const storyHighlightRef = ref<HTMLDivElement | null>(null)
 
 // 編集専用ページのテキストエリアの選択範囲を取得する。未選択・複数行選択ならアラートを出してnull
 function getStorySelection(): { start: number; end: number; text: string } | null {
@@ -338,6 +351,189 @@ async function executeReplace() {
   alert(`${updatedSceneCount}件のシーンで、合計${totalCount}件を置換しました`)
 }
 
+// 本文中の検索語の開始位置の一覧(重ならないよう先頭から順に探す。replaceAllOccurrencesと同じ数え方)
+const findMatches = computed<number[]>(() => {
+  const query = findQuery.value
+  if (!isFindBarOpen.value || query === '') return []
+
+  const starts: number[] = []
+  let index = summary.value.indexOf(query)
+  while (index !== -1) {
+    starts.push(index)
+    index = summary.value.indexOf(query, index + query.length)
+  }
+  return starts
+})
+
+// 現在の一致のインデックス(findCursor以降で最初の一致。後ろになければ先頭に戻る。一致なしは-1)
+const activeFindIndex = computed(() => {
+  const matches = findMatches.value
+  if (matches.length === 0) return -1
+  const index = matches.findIndex((start) => start >= findCursor.value)
+  return index === -1 ? 0 : index
+})
+
+const findCountLabel = computed(() => {
+  if (findQuery.value === '') return ''
+  if (findMatches.value.length === 0) return '0件'
+  return `${activeFindIndex.value + 1} / ${findMatches.value.length}`
+})
+
+// 強調表示レイヤー用に、本文を一致部分とそれ以外に分けたもの
+const findHighlightSegments = computed(() => {
+  const text = summary.value
+  const length = findQuery.value.length
+  const segments: { text: string; match: boolean; current: boolean }[] = []
+  let cursor = 0
+  findMatches.value.forEach((start, index) => {
+    if (start > cursor) segments.push({ text: text.slice(cursor, start), match: false, current: false })
+    segments.push({ text: text.slice(start, start + length), match: true, current: index === activeFindIndex.value })
+    cursor = start + length
+  })
+  if (cursor < text.length) segments.push({ text: text.slice(cursor), match: false, current: false })
+  return segments
+})
+
+// 強調表示レイヤーのスクロール位置をテキストエリアに合わせる
+function syncHighlightScroll() {
+  const textarea = storyTextareaRef.value
+  const highlight = storyHighlightRef.value
+  if (textarea && highlight) highlight.scrollTop = textarea.scrollTop
+}
+// 強調表示レイヤーが描き直されたら(表示し始めたときも含む)スクロール位置を合わせ直す
+watch(findHighlightSegments, syncHighlightScroll, { flush: 'post' })
+
+// 現在の一致箇所が見えていなければ、テキストエリアの中央に来るようスクロールする
+function scrollToCurrentMatch() {
+  nextTick(() => {
+    const textarea = storyTextareaRef.value
+    const mark = storyHighlightRef.value?.querySelector<HTMLElement>('[data-current]')
+    if (!textarea || !mark) return
+
+    const top = mark.offsetTop
+    const bottom = top + mark.offsetHeight
+    if (top < textarea.scrollTop || bottom > textarea.scrollTop + textarea.clientHeight) {
+      textarea.scrollTop = top - textarea.clientHeight / 2
+    }
+    syncHighlightScroll()
+  })
+}
+
+// 検索語が変わったら、現在位置から最初の一致へスクロールする
+watch(findQuery, () => {
+  findMessage.value = ''
+  scrollToCurrentMatch()
+})
+
+// 検索バーを開く。開いた時点で本文の1行以内を選択していれば、それを検索語にする
+function openFindBar() {
+  const el = storyTextareaRef.value
+  // 開いたままバー内でCtrl+Fを押したときは、検索位置を戻さず入力欄を選び直すだけにする
+  if (el && (!isFindBarOpen.value || document.activeElement === el)) {
+    const selected = summary.value.slice(el.selectionStart, el.selectionEnd)
+    if (selected !== '' && !selected.includes('\n')) findQuery.value = selected
+    findCursor.value = el.selectionStart
+  }
+  findMessage.value = ''
+  isFindBarOpen.value = true
+  scrollToCurrentMatch()
+  nextTick(() => {
+    findInputRef.value?.focus()
+    findInputRef.value?.select()
+  })
+}
+
+// 検索バーを閉じて本文に戻る。現在の一致箇所があれば選択した状態にする
+function closeFindBar() {
+  const index = activeFindIndex.value
+  const start = index === -1 ? null : findMatches.value[index]
+  const length = findQuery.value.length
+  isFindBarOpen.value = false
+
+  nextTick(() => {
+    const el = storyTextareaRef.value
+    if (!el) return
+    el.focus()
+    if (start !== null) el.setSelectionRange(start, start + length)
+  })
+}
+
+// 前後の一致へ移動する(端まで行ったら反対側に戻る)
+function moveFindMatch(step: 1 | -1) {
+  const matches = findMatches.value
+  if (matches.length === 0) return
+
+  const next = (activeFindIndex.value + step + matches.length) % matches.length
+  findCursor.value = matches[next]
+  findMessage.value = ''
+  scrollToCurrentMatch()
+}
+
+// 現在の一致箇所を置換して、その次の一致へ進む
+function replaceCurrentFindMatch() {
+  const index = activeFindIndex.value
+  if (index === -1) return
+
+  const start = findMatches.value[index]
+  const replacement = findReplaceText.value
+  summary.value = summary.value.slice(0, start) + replacement + summary.value.slice(start + findQuery.value.length)
+  findCursor.value = start + replacement.length
+  findMessage.value = ''
+  focusFindInputIfNoMatches()
+  scrollToCurrentMatch()
+}
+
+// このシーンの一致箇所をすべて置換する(置換前の本文は履歴に残す)
+function replaceAllFindMatches() {
+  const count = findMatches.value.length
+  if (count === 0) return
+
+  clearHistoryTimer()
+  checkpointSummaryHistory()
+  summary.value = replaceAllOccurrences(summary.value, findQuery.value, findReplaceText.value)
+  findMessage.value = `${count}件を置換しました`
+  focusFindInputIfNoMatches()
+}
+
+// 一致がなくなると押したボタンが無効になりフォーカスが外れる(Escが効かなくなる)ので、検索欄に戻す
+function focusFindInputIfNoMatches() {
+  if (findMatches.value.length === 0) findInputRef.value?.focus()
+}
+
+// 検索欄:Enterで次、Shift+Enterで前の一致へ(日本語変換の確定Enterでは動かさない)
+function onFindEnter(e: KeyboardEvent) {
+  if (e.isComposing) return
+  moveFindMatch(e.shiftKey ? -1 : 1)
+}
+
+// 置換欄:Enterで現在の一致箇所を置換する
+function onFindReplaceEnter(e: KeyboardEvent) {
+  if (e.isComposing) return
+  replaceCurrentFindMatch()
+}
+
+function onFindBarEsc(e: KeyboardEvent) {
+  if (e.isComposing) return
+  closeFindBar()
+}
+
+// 編集専用ページ内のCtrl+F / ⌘Fは、ブラウザのページ内検索の代わりに検索バーを開く
+function onStoryEditorKeydown(e: KeyboardEvent) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return
+  e.preventDefault()
+  openFindBar()
+}
+
+// 本文でEsc:検索バーが開いていればそれを閉じ、なければ編集専用ページを閉じる
+function onStoryTextareaEsc(e: KeyboardEvent) {
+  if (e.isComposing) return
+  if (isFindBarOpen.value) {
+    isFindBarOpen.value = false
+    return
+  }
+  isStoryEditorOpen.value = false
+}
+
 // 現在のストーリー本文を履歴に積む(直前のチェックポイントと同じなら何もしない)
 function checkpointSummaryHistory() {
   // 先頭の字下げ(全角スペース)を残すため、値そのものはtrimしない
@@ -430,6 +626,7 @@ watch(() => props.isOpen, (newValue) => {
     historyDiffEntry.value = null
     isReplaceDialogOpen.value = false
     isProperNounDialogOpen.value = false
+    isFindBarOpen.value = false
   }
 })
 
@@ -751,6 +948,7 @@ function handleCancel() {
     <div
       v-if="isStoryEditorOpen"
       class="fixed inset-0 bg-white z-[60] flex flex-col dark:bg-slate-900"
+      @keydown="onStoryEditorKeydown"
     >
       <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200 shrink-0 dark:border-slate-700">
         <div class="min-w-0">
@@ -798,6 +996,14 @@ function handleCancel() {
               @click="insertDivider"
             >
               区切り線
+            </button>
+            <button
+              type="button"
+              class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
+              title="本文を検索・置換する(Ctrl+F / ⌘F)"
+              @click="openFindBar"
+            >
+              検索・置換
             </button>
             <button
               type="button"
@@ -857,14 +1063,103 @@ function handleCancel() {
         </div>
       </div>
       <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-3">
-        <textarea
-          ref="storyTextareaRef"
-          v-model="summary"
-          autofocus
-          class="w-full flex-1 min-h-[50vh] px-4 py-3 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 dark:border-slate-600 leading-7"
-          placeholder="本文や要約を入力"
-          @keydown.esc="isStoryEditorOpen = false"
-        ></textarea>
+        <!-- 検索・置換バー -->
+        <div
+          v-if="isFindBarOpen"
+          class="flex flex-col gap-2 p-3 border border-slate-200 rounded-md bg-slate-50 shrink-0 dark:bg-slate-800/60 dark:border-slate-700"
+          @keydown.esc="onFindBarEsc"
+        >
+          <div class="flex items-center gap-2">
+            <input
+              ref="findInputRef"
+              v-model="findQuery"
+              type="text"
+              class="w-full max-w-xs px-2 py-1 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 dark:border-slate-600"
+              placeholder="検索"
+              @keydown.enter="onFindEnter"
+            />
+            <span
+              class="min-w-[4.5rem] text-xs whitespace-nowrap tabular-nums"
+              :class="findQuery !== '' && findMatches.length === 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'"
+            >
+              {{ findCountLabel }}
+            </span>
+            <button
+              type="button"
+              class="px-2 py-1 text-xs text-slate-600 hover:bg-slate-200 rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed dark:text-slate-300 dark:hover:bg-slate-700"
+              :disabled="findMatches.length === 0"
+              title="前の一致へ(Shift+Enter)"
+              @click="moveFindMatch(-1)"
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              class="px-2 py-1 text-xs text-slate-600 hover:bg-slate-200 rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed dark:text-slate-300 dark:hover:bg-slate-700"
+              :disabled="findMatches.length === 0"
+              title="次の一致へ(Enter)"
+              @click="moveFindMatch(1)"
+            >
+              ↓
+            </button>
+            <button
+              type="button"
+              class="ml-auto text-slate-400 hover:text-slate-600 text-xl leading-none dark:text-slate-500 dark:hover:text-slate-300"
+              title="検索を閉じる(Esc)"
+              @click="closeFindBar"
+            >
+              ×
+            </button>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              v-model="findReplaceText"
+              type="text"
+              class="w-full max-w-xs px-2 py-1 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 dark:border-slate-600"
+              placeholder="置換後の文字列(空にすると削除)"
+              @keydown.enter="onFindReplaceEnter"
+            />
+            <button
+              type="button"
+              class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
+              :disabled="findMatches.length === 0"
+              title="現在の一致箇所を置換して次へ進む(置換欄でEnter)"
+              @click="replaceCurrentFindMatch"
+            >
+              置換
+            </button>
+            <button
+              type="button"
+              class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
+              :disabled="findMatches.length === 0"
+              title="このシーン内の一致箇所をすべて置換する"
+              @click="replaceAllFindMatches"
+            >
+              すべて置換
+            </button>
+            <span v-if="findMessage" class="text-xs text-emerald-700 dark:text-emerald-300">{{ findMessage }}</span>
+          </div>
+        </div>
+
+        <!-- 本文。検索中は背面のレイヤーに同じ本文を透明な文字で描き、一致箇所に背景色を付けて強調表示する -->
+        <div class="relative flex-1 min-h-[50vh] flex rounded-md bg-white dark:bg-slate-800">
+          <!-- 文字の折り返し位置をテキストエリアと揃えるため、余白・枠線・行間・スクロールバー幅を同じにしている。末尾の&#8203;は最終行の改行を反映させるため -->
+          <div
+            v-if="findMatches.length > 0"
+            ref="storyHighlightRef"
+            aria-hidden="true"
+            class="absolute inset-0 px-4 py-3 border border-transparent leading-7 whitespace-pre-wrap break-words overflow-hidden text-transparent pointer-events-none select-none [scrollbar-gutter:stable]"
+          ><template v-for="(segment, index) in findHighlightSegments" :key="index"><mark v-if="segment.match" :data-current="segment.current || undefined" :class="segment.current ? 'bg-orange-300 text-transparent dark:bg-orange-500/70' : 'bg-yellow-200 text-transparent dark:bg-yellow-500/40'">{{ segment.text }}</mark><template v-else>{{ segment.text }}</template></template>&#8203;</div>
+          <textarea
+            ref="storyTextareaRef"
+            v-model="summary"
+            autofocus
+            class="relative flex-1 w-full px-4 py-3 border border-slate-300 rounded-md resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 bg-transparent text-slate-900 dark:text-slate-100 dark:border-slate-600 leading-7 [scrollbar-gutter:stable]"
+            placeholder="本文や要約を入力"
+            @keydown.esc="onStoryTextareaEsc"
+            @scroll="syncHighlightScroll"
+          ></textarea>
+        </div>
 
         <!-- ストーリー履歴 -->
         <div>
