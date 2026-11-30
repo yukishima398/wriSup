@@ -32,6 +32,18 @@ function save(workId: number, nouns: ProperNoun[]) {
   }
 }
 
+/**
+ * 画面を開かずに、指定した作品へ固有名詞をまとめて追加する(バックアップの取り込み用)
+ * 保存形式(キー名・中身)をこのファイルだけに閉じ込めておくため、ここに置く
+ */
+export function appendProperNouns(workId: number, nouns: { name: string; reading: string }[]) {
+  if (nouns.length === 0) return
+  save(workId, [
+    ...load(workId),
+    ...nouns.map((n) => ({ id: crypto.randomUUID(), name: n.name, reading: n.reading })),
+  ])
+}
+
 export function useProperNouns(workId: Ref<number>) {
   const properNouns = ref<ProperNoun[]>(load(workId.value))
 

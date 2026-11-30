@@ -1,16 +1,22 @@
 <script setup lang="ts">
 import { ref, nextTick } from 'vue'
 import { useDarkMode } from '@/composables/useDarkMode'
-import { exportBackup, parseBackupFile, restoreBackup } from '@/utils/backup'
+import {
+  buildImportPlan,
+  exportBackup,
+  importBackup,
+  parseBackupFile,
+  type ImportPlan,
+} from '@/utils/backup'
 
 const { isDark, toggle } = useDarkMode()
 
 // メニューの開閉状態
 const isOpen = ref(false)
-// バックアップ/復元処理中フラグ(連打防止)
+// バックアップ/取り込み処理中フラグ(連打防止)
 const isBusy = ref(false)
-// 復元用の非表示ファイル入力への参照
-const restoreFileInput = ref<HTMLInputElement | null>(null)
+// 取り込み用の非表示ファイル入力への参照
+const importFileInput = ref<HTMLInputElement | null>(null)
 // メニューを開くボタンへの参照(座標計算用)
 const menuButtonRef = ref<HTMLButtonElement | null>(null)
 // メニュー本体をbodyへteleportするため、ボタンの位置から算出した固定配置スタイル
@@ -56,34 +62,51 @@ async function handleExportBackup() {
   }
 }
 
-// 「復元」クリック:非表示のファイル入力を開く
-function openRestoreFilePicker() {
+// 「バックアップを取り込む」クリック:非表示のファイル入力を開く
+function openImportFilePicker() {
   closeMenu()
-  restoreFileInput.value?.click()
+  importFileInput.value?.click()
 }
 
-// ファイル選択後、確認の上で全データを置き換える
-async function handleRestoreFileSelected(event: Event) {
+// ファイル選択後、件数を見せて確認の上で取り込む(今ある作品は残し、ファイルの作品を追加する)
+async function handleImportFileSelected(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = '' // 同じファイルを連続選択できるようにリセット
 
   if (!file) return
 
+  let plan: ImportPlan
+  try {
+    plan = buildImportPlan(await parseBackupFile(file))
+  } catch (e) {
+    alert(e instanceof Error ? e.message : 'ファイルを読み込めませんでした')
+    return
+  }
+  if (plan.works.length === 0) {
+    alert('このファイルには取り込める作品がありません')
+    return
+  }
+
+  const c = plan.counts
   const confirmed = window.confirm(
-    'バックアップから復元しますか?\n\n現在ブラウザに保存されている全ての作品・シーン・キャラクター・伏線が、このファイルの内容で上書きされます。\nこの操作は取り消せません。'
+    'バックアップを取り込みますか?\n\n' +
+      `作品 ${c.works}件 / 章 ${c.chapters}件 / シーン ${c.scenes}件 / キャラクター ${c.characters}件\n` +
+      `登場キャラの紐付け ${c.sceneCharacters}件 / 伏線 ${c.foreshadows}件` +
+      // 固有名詞はオンライン版で書き出したファイルにだけ入っている
+      (c.properNouns > 0 ? ` / 固有名詞 ${c.properNouns}件` : '') +
+      '\n\nファイルの作品を新しく追加します。今ある作品はそのまま残ります。'
   )
   if (!confirmed) return
 
   isBusy.value = true
   try {
-    const data = await parseBackupFile(file)
-    await restoreBackup(data)
-    alert('復元が完了しました。ページを再読み込みします。')
+    await importBackup(plan)
+    alert('取り込みが完了しました。ページを再読み込みします。')
     // 各画面がすでに読み込み済みのデータを保持しているため、確実に反映させるためリロードする
     window.location.reload()
   } catch (e) {
-    alert(e instanceof Error ? e.message : '復元に失敗しました')
+    alert(e instanceof Error ? e.message : '取り込みに失敗しました')
     isBusy.value = false
   }
 }
@@ -148,16 +171,16 @@ async function handleRestoreFileSelected(event: Event) {
           type="button"
           class="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-700"
           :disabled="isBusy"
-          @click="openRestoreFilePicker"
+          @click="openImportFilePicker"
         >
-          復元
+          バックアップを取り込む
         </button>
         <input
-          ref="restoreFileInput"
+          ref="importFileInput"
           type="file"
           accept="application/json"
           class="hidden"
-          @change="handleRestoreFileSelected"
+          @change="handleImportFileSelected"
         />
         <div class="my-1 border-t border-slate-200 dark:border-slate-700"></div>
         <!-- 静的ページ(public/about/index.html)なのでルーターを通さず通常のリンクで遷移する -->
