@@ -250,11 +250,11 @@ function replaceAllOccurrences(text: string, search: string, replacement: string
 
 // 履歴配列に現在値をチェックポイントとして積んだ新しい配列を返す(checkpointSummaryHistoryのDB版)
 function withCheckpoint(history: SceneHistoryEntry[], currentValue: string): SceneHistoryEntry[] {
-  const value = currentValue.trim()
-  if (value === '') return history
-  if (history[history.length - 1]?.value === value) return history
+  // 先頭の字下げ(全角スペース)を残すため、値そのものはtrimしない
+  if (currentValue.trim() === '') return history
+  if (history[history.length - 1]?.value === currentValue) return history
 
-  const next = [...history, { value, savedAt: new Date() }]
+  const next = [...history, { value: currentValue, savedAt: new Date() }]
   if (next.length > MAX_SUMMARY_HISTORY) {
     next.splice(0, next.length - MAX_SUMMARY_HISTORY)
   }
@@ -340,8 +340,9 @@ async function executeReplace() {
 
 // 現在のストーリー本文を履歴に積む(直前のチェックポイントと同じなら何もしない)
 function checkpointSummaryHistory() {
-  const value = summary.value.trim()
-  if (value === '') return
+  // 先頭の字下げ(全角スペース)を残すため、値そのものはtrimしない
+  const value = summary.value
+  if (value.trim() === '') return
   const last = summaryHistory.value[summaryHistory.value.length - 1]
   if (last?.value === value) return
 
@@ -474,7 +475,8 @@ function handleSubmit() {
     chapterId: chapterId.value,
     title: title.value.trim(),
     worldDateTime: worldDateTime.value.trim(),
-    summary: summary.value.trim(),
+    // 先頭の字下げ(全角スペース)を残すためtrimしない。空白だけのときは空として保存する
+    summary: summary.value.trim() === '' ? '' : summary.value,
     worldState: worldState.value.trim(),
     todoNotes: todoNotes.value.trim(),
     summaryHistory: summaryHistory.value.map((entry) => ({
