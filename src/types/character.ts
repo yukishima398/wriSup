@@ -33,6 +33,9 @@ export interface CharacterField {
      * 画像なしの場合は undefined
      */
     photo?: Blob
+
+    /** 並び順(作品内で連番。作成時に末尾へ自動採番) */
+    order: number
   
     /** 作成日時 */
     createdAt: Date
@@ -42,9 +45,9 @@ export interface CharacterField {
   }
   
   /**
-   * 新規作成時に使う型
+   * 新規作成時に使う型(order は自動採番、id/createdAt/updatedAt は自動設定)
    */
-  export type CharacterInput = Omit<Character, 'id' | 'createdAt' | 'updatedAt'>
+  export type CharacterInput = Omit<Character, 'id' | 'order' | 'createdAt' | 'updatedAt'>
   
   /**
    * 編集時に使う型

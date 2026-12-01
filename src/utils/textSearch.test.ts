@@ -59,7 +59,7 @@ describe('searchTexts', () => {
         characters: [{
           id: 3, workId: 1, name: '勇者',
           customFields: [{ id: 'f', name: '目的', value: '魔王討伐' }],
-          createdAt: now, updatedAt: now,
+          order: 0, createdAt: now, updatedAt: now,
         }],
         foreshadows: [{
           id: 4, workId: 1, title: '剣の正体', description: '魔王の剣', status: 'planned',
@@ -84,7 +84,7 @@ describe('searchTexts', () => {
     const [result] = searchTexts(
       source({
         scenes: [scene({ id: 7 })],
-        characters: [{ id: 3, workId: 1, name: 'アリス', customFields: [], createdAt: now, updatedAt: now }],
+        characters: [{ id: 3, workId: 1, name: 'アリス', customFields: [], order: 0, createdAt: now, updatedAt: now }],
         sceneCharacters: [{ id: 1, sceneId: 7, characterId: 3, intent: '扉を開ける', createdAt: now, updatedAt: now }],
       }),
       '扉',

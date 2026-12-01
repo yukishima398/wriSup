@@ -216,7 +216,9 @@ function byOrder(a: { order: unknown }, b: { order: unknown }): number {
 /**
  * 取り込み計画を立てる
  *
- * - 章・シーンは order 順、キャラ・紐付け・伏線は作成日時順、作品は古い順に並べる
+ * - 章・シーン・キャラは order 順、紐付け・伏線は作成日時順、作品は古い順に並べる
+ *   キャラは並び順(order)の無い古いファイルもあるので、作成日時順に並べてから order 順に並べ直す
+ *   (sortは安定ソートなので、order が無い=全員同じ扱いなら作成日時順のまま残る)
  * - 親が見つからないデータ(他作品のキャラとの紐付け、消えたシーンとの紐付けなど)は取り込まない
  */
 export function buildImportPlan(data: BackupData): ImportPlan {
@@ -225,7 +227,7 @@ export function buildImportPlan(data: BackupData): ImportPlan {
       work.id === undefined ? [] : rows.filter((row) => row.workId === work.id)
 
     const scenes = inWork(data.scenes).sort(byOrder)
-    const characters = inWork(data.characters).sort(byCreatedAt)
+    const characters = inWork(data.characters).sort(byCreatedAt).sort(byOrder)
     const sceneIds = new Set(scenes.map((s) => s.id))
     const characterIds = new Set(characters.map((c) => c.id))
 
@@ -363,12 +365,14 @@ export async function importBackup(plan: ImportPlan): Promise<void> {
         }
 
         const characterIds = new Map<number | undefined, number>()
-        for (const c of p.characters) {
+        // 並び順は計画の順(0,1,2…)で振り直す(order の無い古いファイルでも連番になる)
+        for (const [i, c] of p.characters.entries()) {
           const newId = await db.characters.add({
             workId,
             name: str(c.name),
             customFields: objectArray(c.customFields),
             photo: serializedToBlob(c.photo),
+            order: i,
             createdAt: toDate(c.createdAt),
             updatedAt: toDate(c.updatedAt),
           })

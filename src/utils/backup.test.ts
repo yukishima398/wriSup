@@ -82,6 +82,7 @@ describe('buildBackupData / importBackup', () => {
       name: 'キャラA',
       customFields: [{ id: 'f1', name: '年齢', value: '17' }],
       photo: makeBlob('photo-data'),
+      order: 0,
       createdAt: now,
       updatedAt: now,
     })
@@ -252,6 +253,32 @@ describe('buildBackupData / importBackup', () => {
     expect(foreshadow.placedSceneId).toBe(scenes[0].id)
     expect(foreshadow.resolvedSceneId).toBeUndefined()
     expect(foreshadow.status).toBe('planned')
+  })
+
+  it('キャラは並び順(order)どおりに、order の無い古いファイルは作成日時順に、0から振り直して取り込む', async () => {
+    await importData({
+      version: 1,
+      works: [
+        { id: 1, title: '新しい形式', createdAt: '2026-01-01T00:00:00.000Z' },
+        { id: 2, title: '古い形式', createdAt: '2026-01-02T00:00:00.000Z' },
+      ],
+      scenes: [],
+      characters: [
+        { id: 10, workId: 1, name: '古いが2番目', order: 5, createdAt: '2026-01-01T00:00:00.000Z' },
+        { id: 11, workId: 1, name: '新しいが1番目', order: 3, createdAt: '2026-01-02T00:00:00.000Z' },
+        { id: 20, workId: 2, name: '後に作った', createdAt: '2026-01-02T00:00:00.000Z' },
+        { id: 21, workId: 2, name: '先に作った', createdAt: '2026-01-01T00:00:00.000Z' },
+      ],
+    })
+
+    const works = await db.works.toArray()
+    const charactersOf = async (title: string) => {
+      const workId = works.find((w) => w.title === title)!.id!
+      const characters = await db.characters.where('workId').equals(workId).sortBy('order')
+      return characters.map((c) => [c.name, c.order])
+    }
+    expect(await charactersOf('新しい形式')).toEqual([['新しいが1番目', 0], ['古いが2番目', 1]])
+    expect(await charactersOf('古い形式')).toEqual([['先に作った', 0], ['後に作った', 1]])
   })
 
   it('途中で失敗したら何も追加されない(今あるデータもそのまま)', async () => {

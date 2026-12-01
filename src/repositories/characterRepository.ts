@@ -8,24 +8,29 @@ import { deleteSceneCharactersByCharacter } from '@/repositories/sceneCharacterR
 
 /**
  * キャラクターを新規作成
+ * order は自動採番される(その作品内の最大order + 1 = 一覧の末尾)
  *
- * @param input キャラクターの内容
+ * @param input キャラクターの内容(order を除く全フィールド)
  * @returns 作成されたキャラクターの ID
  */
 export async function createCharacter(
   input: CharacterInput
 ): Promise<number> {
   const now = new Date()
-  const id = await db.characters.add({
-    ...input,
-    createdAt: now,
-    updatedAt: now,
+  // 最大orderの取得と追加を1つのトランザクションにして、番号が重ならないようにする
+  return await db.transaction('rw', db.characters, async () => {
+    const id = await db.characters.add({
+      ...input,
+      order: (await getMaxOrderInWork(input.workId)) + 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+    return id as number
   })
-  return id as number
 }
 
 /**
- * 指定した作品のキャラクター一覧を取得する(作成日順)
+ * 指定した作品のキャラクター一覧を取得する(並び順)
  *
  * @param workId 作品 ID
  * @returns キャラクターの配列
@@ -36,7 +41,7 @@ export async function listCharactersByWork(
   return await db.characters
     .where('workId')
     .equals(workId)
-    .sortBy('createdAt')
+    .sortBy('order')
 }
 
 /**
@@ -67,6 +72,29 @@ export async function updateCharacter(
 }
 
 /**
+ * 2つのキャラクターの order を入れ替える(一覧の↑↓ボタンで隣と入れ替えるときに使う)
+ *
+ * @param characterIdA 入れ替えるキャラA
+ * @param characterIdB 入れ替えるキャラB
+ */
+export async function swapCharacterOrders(
+  characterIdA: number,
+  characterIdB: number
+): Promise<void> {
+  const [a, b] = await Promise.all([
+    db.characters.get(characterIdA),
+    db.characters.get(characterIdB),
+  ])
+  if (!a || !b) throw new Error('キャラクターが見つかりません')
+
+  const now = new Date()
+  await db.transaction('rw', db.characters, async () => {
+    await db.characters.update(characterIdA, { order: b.order, updatedAt: now })
+    await db.characters.update(characterIdB, { order: a.order, updatedAt: now })
+  })
+}
+
+/**
  * キャラクター・その登場シーンのつながり
  *
  * @param id 削除するキャラクターの ID
@@ -86,4 +114,14 @@ export async function deleteCharacter(id: number): Promise<void> {
  */
 export async function deleteCharactersByWork(workId: number): Promise<void> {
   await db.characters.where('workId').equals(workId).delete()
+}
+
+/**
+ * 指定作品内の最大 order 値を取得する
+ * キャラがいなければ -1 を返す
+ */
+async function getMaxOrderInWork(workId: number): Promise<number> {
+  const characters = await db.characters.where('workId').equals(workId).toArray()
+  if (characters.length === 0) return -1
+  return Math.max(...characters.map((c) => c.order))
 }

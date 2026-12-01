@@ -42,6 +42,7 @@ import {
   createCharacter,
   updateCharacter,
   deleteCharacter,
+  swapCharacterOrders,
 } from '@/repositories/characterRepository'
 import type { Character, CharacterInput } from '@/types/character'
 import CharacterFormDialog from '@/components/CharacterFormDialog.vue'
@@ -396,6 +397,20 @@ async function handleDeleteCharacter(character: Character) {
     await refreshCharacters()
   } catch (e) {
     alert(e instanceof Error ? e.message : '削除に失敗しました')
+  }
+}
+
+// キャラを1つ上(-1)・下(+1)に移動(一覧で隣のキャラと並び順を入れ替える)
+async function handleMoveCharacter(character: Character, direction: -1 | 1) {
+  const index = characters.value.findIndex((c) => c.id === character.id)
+  const neighbor = characters.value[index + direction]
+  if (index === -1 || character.id === undefined || neighbor?.id === undefined) return
+
+  try {
+    await swapCharacterOrders(character.id, neighbor.id)
+    await refreshCharacters()
+  } catch (e) {
+    alert(e instanceof Error ? e.message : '移動に失敗しました')
   }
 }
 
@@ -1214,7 +1229,7 @@ function closeSceneExportDialog() {
   <!-- キャラクターカード一覧 -->
   <div v-else class="space-y-1.5">
     <article
-      v-for="character in characters"
+      v-for="(character, index) in characters"
       :key="character.id"
       class="bg-white rounded-lg border border-slate-200 p-5 hover:shadow-md hover:border-blue-300 transition-all cursor-pointer dark:bg-slate-800 dark:border-slate-700 dark:hover:border-blue-700"
       @click="goToCharacterDetail(character)"
@@ -1235,6 +1250,24 @@ function closeSceneExportDialog() {
 
         <!-- ボタン群 -->
         <div class="flex items-center gap-1 shrink-0" @click.stop>
+          <button
+            type="button"
+            class="px-2 py-1 text-sm text-slate-600 hover:bg-slate-100 rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed dark:text-slate-300 dark:hover:bg-slate-700"
+            :disabled="index === 0"
+            title="上に移動"
+            @click.stop="handleMoveCharacter(character, -1)"
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            class="px-2 py-1 text-sm text-slate-600 hover:bg-slate-100 rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed dark:text-slate-300 dark:hover:bg-slate-700"
+            :disabled="index === characters.length - 1"
+            title="下に移動"
+            @click.stop="handleMoveCharacter(character, 1)"
+          >
+            ↓
+          </button>
           <button
             type="button"
             class="px-3 py-1 text-sm text-slate-600 hover:bg-slate-100 rounded-md transition-colors dark:text-slate-300 dark:hover:bg-slate-700"
