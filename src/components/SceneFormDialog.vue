@@ -131,17 +131,29 @@ function getStorySelection(): { start: number; end: number; text: string } | nul
 
 // summaryの指定範囲を文字列に置き換え、カーソルを挿入直後の位置に戻す
 function replaceStoryRange(start: number, end: number, text: string) {
+  const el = storyTextareaRef.value
+  if (!el) return
+
+  // summaryを直接書き換えるとブラウザの取り消し履歴が消え、⌘Zで何も戻せなくなる。
+  // テキストエリア上で範囲を選んでinsertTextで置き換えれば、キー入力と同じく⌘Zで取り消せる
+  // (inputイベントが起きるので、summaryはv-modelが更新する。カーソルも挿入した文字列の直後に来る)
+  el.focus({ preventScroll: true })
+  el.setSelectionRange(start, end)
+  if (document.execCommand('insertText', false, text)) return
+
+  // execCommandが使えないブラウザでは直接書き換える(この場合は⌘Zで取り消せない)
   const before = summary.value.slice(0, start)
   const after = summary.value.slice(end)
+  // 本文を丸ごと書き換えるとブラウザがカーソルを末尾に移し、フォーカス時に末尾までスクロールしてしまうので、
+  // 書き換え前のスクロール位置を覚えておいて戻す
+  const scrollTop = el.scrollTop
   summary.value = `${before}${text}${after}`
 
   // DOM更新後にカーソルを挿入した文字列の直後へ戻す
   nextTick(() => {
-    const el = storyTextareaRef.value
-    if (!el) return
     const cursor = before.length + text.length
-    el.focus()
     el.setSelectionRange(cursor, cursor)
+    el.scrollTop = scrollTop
   })
 }
 
