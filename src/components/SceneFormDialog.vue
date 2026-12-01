@@ -129,32 +129,64 @@ function getStorySelection(): { start: number; end: number; text: string } | nul
   return { start, end, text }
 }
 
-// summaryの指定範囲を文字列に置き換え、カーソルを挿入直後の位置に戻す
-function replaceStoryRange(start: number, end: number, text: string) {
+// summaryの指定範囲を文字列に置き換え、カーソルを置き換えた文字列の直後に置く
+// keepFocus: 置き換えた後、フォーカスを元の場所(検索バーなど)に戻す
+// keepScroll: スクロール位置を変えない(広い範囲を置き換えるとカーソルのある範囲の末尾までスクロールしてしまうため)
+function replaceStoryRange(
+  start: number,
+  end: number,
+  text: string,
+  options: { keepFocus?: boolean; keepScroll?: boolean } = {}
+) {
+  const before = summary.value.slice(0, start)
+  const after = summary.value.slice(end)
   const el = storyTextareaRef.value
-  if (!el) return
+  if (!el) {
+    summary.value = `${before}${text}${after}`
+    return
+  }
+
+  const previousFocus = document.activeElement
+  const scrollTop = el.scrollTop
 
   // summaryを直接書き換えるとブラウザの取り消し履歴が消え、⌘Zで何も戻せなくなる。
   // テキストエリア上で範囲を選んでinsertTextで置き換えれば、キー入力と同じく⌘Zで取り消せる
-  // (inputイベントが起きるので、summaryはv-modelが更新する。カーソルも挿入した文字列の直後に来る)
+  // (inputイベントが起きるので、summaryはv-modelが更新する。カーソルも置き換えた文字列の直後に来る)
   el.focus({ preventScroll: true })
   el.setSelectionRange(start, end)
-  if (document.execCommand('insertText', false, text)) return
+  if (document.execCommand('insertText', false, text)) {
+    if (options.keepScroll) el.scrollTop = scrollTop
+  } else {
+    // execCommandが使えないブラウザでは直接書き換える(この場合は⌘Zで取り消せない)。
+    // 本文を丸ごと書き換えるとブラウザがカーソルを末尾に移し、末尾までスクロールしてしまうので、
+    // DOM更新後にカーソルを置き換えた文字列の直後へ、スクロール位置を書き換え前の位置へ戻す
+    summary.value = `${before}${text}${after}`
+    nextTick(() => {
+      const cursor = before.length + text.length
+      el.setSelectionRange(cursor, cursor)
+      el.scrollTop = scrollTop
+    })
+  }
 
-  // execCommandが使えないブラウザでは直接書き換える(この場合は⌘Zで取り消せない)
-  const before = summary.value.slice(0, start)
-  const after = summary.value.slice(end)
-  // 本文を丸ごと書き換えるとブラウザがカーソルを末尾に移し、フォーカス時に末尾までスクロールしてしまうので、
-  // 書き換え前のスクロール位置を覚えておいて戻す
-  const scrollTop = el.scrollTop
-  summary.value = `${before}${text}${after}`
+  if (options.keepFocus && previousFocus instanceof HTMLElement) {
+    previousFocus.focus({ preventScroll: true })
+  }
+}
 
-  // DOM更新後にカーソルを挿入した文字列の直後へ戻す
-  nextTick(() => {
-    const cursor = before.length + text.length
-    el.setSelectionRange(cursor, cursor)
-    el.scrollTop = scrollTop
-  })
+// summary中のsearchをすべてreplacementに置き換える。
+// 最初の一致から最後の一致までをまとめて1回で置き換えるので、⌘Z 1回で全部戻る
+function replaceAllInStory(
+  search: string,
+  replacement: string,
+  options: { keepFocus?: boolean } = {}
+) {
+  if (search === '') return
+  const start = summary.value.indexOf(search)
+  if (start === -1) return
+  const end = summary.value.lastIndexOf(search) + search.length
+
+  const replaced = replaceAllOccurrences(summary.value.slice(start, end), search, replacement)
+  replaceStoryRange(start, end, replaced, { ...options, keepScroll: true })
 }
 
 // ｜文字《ふりがな》の記法でsummaryの指定範囲を置き換える
@@ -315,7 +347,8 @@ async function executeReplace() {
 
     clearHistoryTimer()
     checkpointSummaryHistory()
-    summary.value = replaceAllOccurrences(summary.value, search, replaceWithText.value)
+    // フォーカスは本文に残す(ダイアログを閉じた後、そのまま⌘Zで取り消せる)
+    replaceAllInStory(search, replaceWithText.value)
     isReplaceDialogOpen.value = false
     // alert()はJS実行をブロックするため、先にDOM更新(ダイアログを閉じる)を確定させてから呼ぶ
     await nextTick()
@@ -328,7 +361,8 @@ async function executeReplace() {
   if (currentCount > 0) {
     clearHistoryTimer()
     checkpointSummaryHistory()
-    summary.value = replaceAllOccurrences(summary.value, search, replaceWithText.value)
+    // ⌘Zで取り消せるのはこのシーンの分だけ(ほかのシーンは下でDBに保存するので、各シーンの履歴から戻す)
+    replaceAllInStory(search, replaceWithText.value)
   }
 
   const otherScenes = (await listScenesByWork(props.workId)).filter(
@@ -488,7 +522,8 @@ function replaceCurrentFindMatch() {
 
   const start = findMatches.value[index]
   const replacement = findReplaceText.value
-  summary.value = summary.value.slice(0, start) + replacement + summary.value.slice(start + findQuery.value.length)
+  // Enterで続けて置換できるよう、フォーカスは検索バーに戻す
+  replaceStoryRange(start, start + findQuery.value.length, replacement, { keepFocus: true })
   findCursor.value = start + replacement.length
   findMessage.value = ''
   focusFindInputIfNoMatches()
@@ -502,7 +537,7 @@ function replaceAllFindMatches() {
 
   clearHistoryTimer()
   checkpointSummaryHistory()
-  summary.value = replaceAllOccurrences(summary.value, findQuery.value, findReplaceText.value)
+  replaceAllInStory(findQuery.value, findReplaceText.value, { keepFocus: true })
   findMessage.value = `${count}件を置換しました`
   focusFindInputIfNoMatches()
 }
