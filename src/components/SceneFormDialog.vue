@@ -997,119 +997,120 @@ function handleCancel() {
       class="fixed inset-0 bg-white z-[60] flex flex-col dark:bg-slate-900"
       @keydown="onStoryEditorKeydown"
     >
-      <div class="flex items-center justify-between px-6 py-4 border-b border-slate-200 shrink-0 dark:border-slate-700">
-        <div class="min-w-0">
+      <!-- ヘッダー。スマホでもボタンが重ならないよう、1段目:タイトルと閉じる/2段目:ツールボタン/3段目:固有名詞 の縦並びにしている -->
+      <div class="px-4 py-4 sm:px-6 border-b border-slate-200 shrink-0 dark:border-slate-700">
+        <div class="flex items-center justify-between gap-3">
           <div class="flex items-baseline gap-2 min-w-0">
             <h3 class="text-lg font-semibold shrink-0">ストーリー編集</h3>
             <p class="text-sm text-slate-500 truncate dark:text-slate-400">{{ title || '無題' }}</p>
           </div>
-          <div class="flex items-center gap-2 min-w-0">
+          <div class="flex items-center gap-3 shrink-0">
+            <span class="text-xs text-slate-400 dark:text-slate-500 select-none">
+              {{ summary.length }}文字<template v-if="storySelectionLength > 0">({{ storySelectionLength }}文字)</template>
+            </span>
             <button
               type="button"
-              class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
-              title="選択した文字列にルビを振る"
-              @click="openRubyDialog"
+              class="px-4 py-2 bg-emerald-700 text-white rounded-md hover:bg-emerald-800 transition-colors"
+              @click="isStoryEditorOpen = false"
             >
-              ルビ
-            </button>
-            <button
-              type="button"
-              class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
-              title="選択した文字列に傍点(・)を振る"
-              @click="applyBouten"
-            >
-              傍点
-            </button>
-            <button
-              type="button"
-              class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
-              title="カーソル位置に……を挿入する"
-              @click="insertEllipsis"
-            >
-              ……
-            </button>
-            <button
-              type="button"
-              class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
-              title="カーソル位置に――を挿入する"
-              @click="insertDash"
-            >
-              ――
-            </button>
-            <button
-              type="button"
-              class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
-              title="カーソル位置に区切り線(―×16)を挿入する"
-              @click="insertDivider"
-            >
-              区切り線
-            </button>
-            <button
-              type="button"
-              class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
-              title="本文を検索・置換する(Ctrl+F / ⌘F)"
-              @click="openFindBar"
-            >
-              検索・置換
-            </button>
-            <button
-              type="button"
-              class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
-              title="文字列を検索して置き換える"
-              @click="openReplaceDialog"
-            >
-              一括置換
-            </button>
-          </div>
-          <!-- 固有名詞ボタン(作品ごとに登録)。押すたびに登録した語句を挿入する -->
-          <div class="flex flex-wrap items-center gap-2 mt-2 min-w-0">
-            <div
-              v-for="noun in properNouns"
-              :key="noun.id"
-              class="flex items-stretch border border-sky-300 rounded-md overflow-hidden text-xs text-sky-700 dark:text-sky-300 dark:border-sky-700"
-            >
-              <button
-                type="button"
-                class="px-3 py-1 hover:bg-sky-50 transition-colors dark:hover:bg-sky-950/40"
-                :title="noun.reading ? `カーソル位置に「${noun.name}(${noun.reading})」を挿入する` : `カーソル位置に「${noun.name}」を挿入する`"
-                @click="insertProperNoun(noun)"
-              >
-                {{ noun.name }}
-              </button>
-              <button
-                type="button"
-                class="px-1.5 border-l border-sky-300 text-sky-400 hover:bg-sky-50 hover:text-red-600 transition-colors dark:border-sky-700 dark:hover:bg-sky-950/40"
-                title="このボタンを削除する"
-                @click="confirmRemoveProperNoun(noun)"
-              >
-                ×
-              </button>
-            </div>
-            <button
-              type="button"
-              class="px-3 py-1 text-xs text-slate-600 border border-dashed border-slate-300 rounded-md hover:bg-slate-50 transition-colors shrink-0 dark:text-slate-300 dark:border-slate-600 dark:hover:bg-slate-800"
-              title="よく使う固有名詞を挿入ボタンとして登録する"
-              @click="openProperNounDialog"
-            >
-              + 固有名詞を追加
+              閉じる
             </button>
           </div>
         </div>
-        <!-- 文字数表示は左のボタン群に重なることがあるので、クリックを下に透過させる(閉じるボタンのみ有効) -->
-        <div class="flex items-center gap-3 shrink-0 pointer-events-none">
-          <span class="text-xs text-slate-400 dark:text-slate-500 select-none">
-            {{ summary.length }}文字<template v-if="storySelectionLength > 0">({{ storySelectionLength }}文字)</template>
-          </span>
+        <!-- 画面幅に入りきらないボタンは次の行へ折り返す -->
+        <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            class="pointer-events-auto px-4 py-2 bg-emerald-700 text-white rounded-md hover:bg-emerald-800 transition-colors"
-            @click="isStoryEditorOpen = false"
+            class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
+            title="選択した文字列にルビを振る"
+            @click="openRubyDialog"
           >
-            閉じる
+            ルビ
+          </button>
+          <button
+            type="button"
+            class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
+            title="選択した文字列に傍点(・)を振る"
+            @click="applyBouten"
+          >
+            傍点
+          </button>
+          <button
+            type="button"
+            class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
+            title="カーソル位置に……を挿入する"
+            @click="insertEllipsis"
+          >
+            ……
+          </button>
+          <button
+            type="button"
+            class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
+            title="カーソル位置に――を挿入する"
+            @click="insertDash"
+          >
+            ――
+          </button>
+          <button
+            type="button"
+            class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
+            title="カーソル位置に区切り線(―×16)を挿入する"
+            @click="insertDivider"
+          >
+            区切り線
+          </button>
+          <button
+            type="button"
+            class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
+            title="本文を検索・置換する(Ctrl+F / ⌘F)"
+            @click="openFindBar"
+          >
+            検索・置換
+          </button>
+          <button
+            type="button"
+            class="px-3 py-1 text-xs text-emerald-700 border border-emerald-300 rounded-md hover:bg-emerald-50 transition-colors shrink-0 dark:text-emerald-300 dark:border-emerald-700 dark:hover:bg-emerald-950/40"
+            title="文字列を検索して置き換える"
+            @click="openReplaceDialog"
+          >
+            一括置換
+          </button>
+        </div>
+        <!-- 固有名詞ボタン(作品ごとに登録)。押すたびに登録した語句を挿入する -->
+        <div class="flex flex-wrap items-center gap-2 mt-2 min-w-0">
+          <div
+            v-for="noun in properNouns"
+            :key="noun.id"
+            class="flex items-stretch border border-sky-300 rounded-md overflow-hidden text-xs text-sky-700 dark:text-sky-300 dark:border-sky-700"
+          >
+            <button
+              type="button"
+              class="px-3 py-1 hover:bg-sky-50 transition-colors dark:hover:bg-sky-950/40"
+              :title="noun.reading ? `カーソル位置に「${noun.name}(${noun.reading})」を挿入する` : `カーソル位置に「${noun.name}」を挿入する`"
+              @click="insertProperNoun(noun)"
+            >
+              {{ noun.name }}
+            </button>
+            <button
+              type="button"
+              class="px-1.5 border-l border-sky-300 text-sky-400 hover:bg-sky-50 hover:text-red-600 transition-colors dark:border-sky-700 dark:hover:bg-sky-950/40"
+              title="このボタンを削除する"
+              @click="confirmRemoveProperNoun(noun)"
+            >
+              ×
+            </button>
+          </div>
+          <button
+            type="button"
+            class="px-3 py-1 text-xs text-slate-600 border border-dashed border-slate-300 rounded-md hover:bg-slate-50 transition-colors shrink-0 dark:text-slate-300 dark:border-slate-600 dark:hover:bg-slate-800"
+            title="よく使う固有名詞を挿入ボタンとして登録する"
+            @click="openProperNounDialog"
+          >
+            + 固有名詞を追加
           </button>
         </div>
       </div>
-      <div class="flex-1 overflow-y-auto p-6 flex flex-col gap-3">
+      <div class="flex-1 overflow-y-auto p-3 sm:p-6 flex flex-col gap-3">
         <!-- 検索・置換バー -->
         <div
           v-if="isFindBarOpen"
